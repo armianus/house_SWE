@@ -24,6 +24,10 @@
     line-height: 1.45;
   }
   main { max-width: 1100px; margin: 0 auto; padding: 28px 20px 48px; }
+  .rate { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; padding: 10px 14px; margin-bottom: 20px; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; font-size: 0.95rem; }
+  .rate label.inline { flex-direction: row; align-items: center; gap: 8px; font-size: 1.05rem; color: var(--ink); font-weight: 600; }
+  .rate input { width: 6.5em; font-size: 1.05rem; }
+  .rate .meta { color: var(--muted); font-size: 0.8rem; }
   header { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-end; justify-content: space-between; margin-bottom: 24px; }
   h1 { font-family: Georgia, "Times New Roman", serif; font-weight: 600; font-size: 1.7rem; margin: 0 0 4px; letter-spacing: -0.01em; }
   .sub { color: var(--muted); font-size: 0.9rem; margin: 0; }
@@ -40,31 +44,38 @@
   button { font: inherit; font-size: 0.85rem; padding: 5px 12px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); border-radius: 4px; cursor: pointer; }
   button:hover { border-color: var(--accent); }
   button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  details { margin-top: 20px; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 10px 16px; }
-  summary { cursor: pointer; font-weight: 600; font-size: 0.95rem; }
-  .params { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px 16px; margin-top: 12px; }
+  .paramgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 20px; }
+  .paramgrid .wide { grid-column: 1 / -1; }
+  @media (max-width: 760px) { .paramgrid { grid-template-columns: 1fr; } }
+  .params { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px 16px; margin-top: 4px; }
   label { display: flex; flex-direction: column; font-size: 0.8rem; color: var(--muted); gap: 3px; }
   input { font: inherit; font-size: 0.95rem; padding: 5px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); color: var(--ink); }
 </style>
 </head>
 <body>
 <main>
+  <div class="rate">
+    <label class="inline" for="p_eurSek">1 EUR =
+      <input type="number" id="p_eurSek" step="0.01" min="0.01" value="11.00"> kr</label>
+    <span class="meta">Exchange rate used for the right-hand axes (million SEK). Enter it by hand.</span>
+  </div>
   <header>
     <div>
       <h1>Sweden project: mortgage forecast</h1>
-      <p class="sub">Starting savings come live from the Google Sheet; everything else is the model's assumptions.</p>
+      <p class="sub">Starting savings and the current Leiden mortgage come live from the Google Sheet; everything else is the model's assumptions.</p>
     </div>
     <div class="headline">
       <div class="num" id="finalMortgage">…</div>
-      <div class="lbl">Mortgage in Sweden in 2031 (thousand)</div>
+      <div class="lbl">Mortgage in Sweden in 2031 (thousand EUR)</div>
+      <div class="lbl" id="finalMortgageSek"></div>
     </div>
   </header>
 
   <section class="grid">
     <div class="panel"><h2>Value Leiden (thousand)</h2><div class="chart"><canvas id="c1"></canvas></div></div>
-    <div class="panel"><h2>Cash after sell (thousand)</h2><div class="chart"><canvas id="c2"></canvas></div></div>
-    <div class="panel"><h2>Price Sverige (thousand)</h2><div class="chart"><canvas id="c3"></canvas></div></div>
-    <div class="panel"><h2>Mortgage Sverige (thousand)</h2><div class="chart"><canvas id="c4"></canvas></div></div>
+    <div class="panel"><h2>Cash after selling Leiden (thousand)</h2><div class="chart"><canvas id="c2"></canvas></div></div>
+    <div class="panel"><h2>Price Sweden (thousand)</h2><div class="chart"><canvas id="c3"></canvas></div></div>
+    <div class="panel"><h2>Mortgage Sweden (thousand)</h2><div class="chart"><canvas id="c4"></canvas></div></div>
   </section>
 
   <div class="status">
@@ -73,12 +84,13 @@
     <button id="refreshBtn" type="button">Refresh now</button>
   </div>
 
-  <details>
-    <summary>Model parameters</summary>
-    <div class="params" id="params"></div>
-    <p class="sub" style="margin-top:12px">Changes are saved automatically in this browser.
-      <button id="resetBtn" type="button">Reset to defaults</button></p>
-  </details>
+  <section class="paramgrid">
+    <div class="panel"><h2>Leiden (selling)</h2><div class="params" id="params-leiden"></div></div>
+    <div class="panel"><h2>Sweden</h2><div class="params" id="params-sweden"></div></div>
+    <div class="panel wide"><h2>Savings</h2><div class="params" id="params-savings"></div></div>
+  </section>
+  <p class="sub" style="margin-top:12px">Changes are saved automatically in this browser.
+    <button id="resetBtn" type="button">Reset to defaults</button></p>
 </main>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
@@ -88,6 +100,10 @@ const SHEET_ID = "1ZzZxQ0hgcunto7W08HD2NeQx3VMasNvUhrV3mFbpu90";
 const GID = "995242285";
 const REFRESH_MS = 60 * 1000;          // how often the sheet is re-read
 const SHEET_CELL = { row: 1, col: 7 };  // H2 = "Available downpayment" (0-based row/col)
+const MORTGAGE_COL = 10;                // column K = "Mortgage Leiden"; the last number in it is used
+const MORTGAGE_FALLBACK = 643026;       // used when the sheet cannot be reached
+const LEIDEN_MORTGAGE_2024 = 667000;    // fixed model constant, not a parameter
+const LEIDEN_YEARLY_PAYBACK = 8800;     // fixed yearly repayment of the Leiden mortgage (EUR)
 
 /* Parameters from the MATLAB script (editable on the page) */
 const P = {
@@ -95,43 +111,53 @@ const P = {
   monthlySavings: 4200,
   savingsInterest: 1.02,
   leidenValue: 800000,
-  leidenMortgage: 667000,
-  leidenMortgageNow: 645269,
-  leidenPaybackDivisor: 1.652,
+  leidenMortgageNow: 643026,     // overwritten by the sheet (column K, last entry); 643026 if unreachable
   leidenSellFirm: 700 + 350 + 325 + 900,
   leidenSellPct: 0.02,
   leidenGrowthPct: [6.5, 8.5, 10.0, 7.5, 8.5, 15.0, 8.0, -4.0, 11.6, 8.0, 1.0].reduce((a, b) => a + b) / 11,
   leidenGrowthDivisor: 5,
-  sverigeValue: 900000,
-  sverigeGrowthPct: 4
+  swedenPriceSek: 9900000,      // entered in SEK, converted to EUR with the rate at the top
+  swedenGrowthPct: 4,
+  eurSek: 11.00                 // EUR -> SEK, entered by hand at the top
 };
 const PARAM_LABELS = {
-  startSavings: "Starting savings (from sheet)",
-  monthlySavings: "Monthly savings",
-  savingsInterest: "Savings interest factor",
-  leidenValue: "Leiden value 2024",
-  leidenMortgage: "Leiden mortgage 2024",
-  leidenMortgageNow: "Leiden mortgage (current)",
-  leidenPaybackDivisor: "Payback divisor",
-  leidenSellFirm: "Fixed selling costs",
+  startSavings: "Starting savings, EUR (from sheet)",
+  monthlySavings: "Monthly savings, EUR",
+  savingsInterest: "Interest factor per year",
+  leidenValue: "Value 2024, EUR",
+  leidenMortgageNow: "Mortgage now, EUR (from sheet)",
+  leidenSellFirm: "Fixed selling costs, EUR",
   leidenSellPct: "Selling cost fraction",
-  leidenGrowthPct: "Leiden avg growth (%)",
-  leidenGrowthDivisor: "Leiden growth divisor",
-  sverigeValue: "Sverige price 2024",
-  sverigeGrowthPct: "Sverige growth (%/yr)"
+  leidenGrowthPct: "Average growth (%)",
+  leidenGrowthDivisor: "Growth divisor (growth = \"average growth\" / \"growth divisor\")",
+  swedenPriceSek: "Price 2024, SEK",
+  swedenGrowthPct: "Growth (%/yr)"
+};
+const PARAM_GROUPS = {
+  "params-leiden": ["leidenValue", "leidenMortgageNow",
+                    "leidenSellFirm", "leidenSellPct", "leidenGrowthPct", "leidenGrowthDivisor"],
+  "params-sweden": ["swedenPriceSek", "swedenGrowthPct"],
+  "params-savings": ["startSavings", "monthlySavings", "savingsInterest"]
 };
 
 /* ---------- Automatic saving of parameters ---------- */
 const STORAGE_KEY = "sweden-dashboard-params-v1";
 const DEFAULTS = { ...P };
+const NOT_SAVED = ["leidenMortgageNow"];
 function saveParams() {
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(P)); } catch (e) { /* storage unavailable */ }
+  try {
+    const copy = { ...P };
+    NOT_SAVED.forEach(k => delete copy[k]);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(copy));
+  } catch (e) { /* storage unavailable */ }
 }
 function loadParams() {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
     if (saved && typeof saved === "object") {
+      if (saved.sverigeGrowthPct != null && saved.swedenGrowthPct == null) saved.swedenGrowthPct = saved.sverigeGrowthPct;
       for (const k of Object.keys(DEFAULTS)) {
+        if (NOT_SAVED.includes(k)) continue;
         if (typeof saved[k] === "number" && isFinite(saved[k])) P[k] = saved[k];
       }
     }
@@ -156,9 +182,9 @@ function runModel(p) {
   // Leiden, years 2024..2031
   const years = [2024, 2025, 2026, 2027, 2028, 2029, 2030, 2031];
   const inc = 1 + (p.leidenGrowthPct / 100) / p.leidenGrowthDivisor;
-  const payback = (p.leidenMortgage - p.leidenMortgageNow) / p.leidenPaybackDivisor;
+  const payback = LEIDEN_YEARLY_PAYBACK;
   const value = [p.leidenValue];
-  const mortgage = [p.leidenMortgage];
+  const mortgage = [LEIDEN_MORTGAGE_2024];
   const sellCost = [p.leidenSellFirm + p.leidenValue * p.leidenSellPct];
   for (let ii = 1; ii < years.length; ii++) {
     value.push(value[ii - 1] * inc);
@@ -167,13 +193,13 @@ function runModel(p) {
   }
   const cashAfterSell = value.map((v, i) => v - mortgage[i] - sellCost[i]);
 
-  // Sverige
-  const sInc = 1 + p.sverigeGrowthPct / 100;
-  const sValue = [p.sverigeValue];
+  // Sweden
+  const sInc = 1 + p.swedenGrowthPct / 100;
+  const sValue = [(p.swedenPriceSek / (p.eurSek > 0 ? p.eurSek : 11))];
   for (let ii = 1; ii < years.length; ii++) sValue.push(sValue[ii - 1] * sInc);
   const sMortgage = sValue.map((v, i) => v - cashAfterSell[i] - savings[i]);
 
-  return { years, leidenValue: value, cashAfterSell, sverigeValue: sValue, sverigeMortgage: sMortgage };
+  return { years, leidenValue: value, cashAfterSell, swedenValue: sValue, swedenMortgage: sMortgage };
 }
 
 /* ---------- Google Sheet ---------- */
@@ -198,7 +224,7 @@ function toNumber(s) {
   const cleaned = String(s).replace(/[^\d.,\-]/g, "").replace(/,(?=\d{3}(\D|$))/g, "");
   return parseFloat(cleaned.replace(",", "."));
 }
-async function fetchSheetValue() {
+async function fetchSheetValues() {
   const urls = [
     `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&gid=${GID}`,
     `https://docs.google.com/spreadsheets/d/${SHEET_ID}/export?format=csv&gid=${GID}`
@@ -209,12 +235,29 @@ async function fetchSheetValue() {
       const res = await fetch(url, { cache: "no-store" });
       if (!res.ok) throw new Error("HTTP " + res.status);
       const rows = parseCSV(await res.text());
-      const v = toNumber((rows[SHEET_CELL.row] || [])[SHEET_CELL.col]);
-      if (!isFinite(v)) throw new Error("Cell H2 is empty or not a number");
-      return v;
+      const downpayment = toNumber((rows[SHEET_CELL.row] || [])[SHEET_CELL.col]);
+      let mortgage = NaN;                       // bottom-most number in column K (header is text, so skipped)
+      for (let r = rows.length - 1; r >= 1; r--) {
+        const v = toNumber((rows[r] || [])[MORTGAGE_COL]);
+        if (isFinite(v) && String((rows[r] || [])[MORTGAGE_COL]).trim() !== "") { mortgage = v; break; }
+      }
+      return { downpayment, mortgage };
     } catch (e) { lastErr = e; }
   }
   throw lastErr;
+}
+
+/* ---------- Exchange rate EUR -> SEK (entered by hand, stored in P.eurSek) ---------- */
+const fx = { get rate() { return P.eurSek > 0 ? P.eurSek : 11.00; } };
+
+/* Round the axis range to tidy numbers so both y axes can share gridlines */
+function niceBounds(min, max) {
+  if (!isFinite(min) || !isFinite(max)) return [0, 1];
+  if (min === max) { min -= 1; max += 1; }
+  const raw = (max - min) / 4;
+  const mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(s => s >= raw);
+  return [Math.floor(min / step) * step, Math.ceil(max / step) * step];
 }
 
 /* ---------- Charts ---------- */
@@ -226,10 +269,30 @@ function makeChart(id, color) {
     data: { labels: [], datasets: [{ data: [], borderColor: color, backgroundColor: color, pointRadius: 4, tension: 0 }] },
     options: {
       responsive: true, maintainAspectRatio: false, animation: false,
-      plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => Math.round(c.parsed.y).toLocaleString("en-US") + " k" } } },
+      plugins: {
+        legend: { display: false },
+        tooltip: { callbacks: { label: c => Math.round(c.parsed.y).toLocaleString("en-US") + " k EUR  =  " + (c.parsed.y * fx.rate / 1000).toFixed(2) + " M SEK" } }
+      },
       scales: {
         x: { grid: { color: css("--line") }, ticks: { color: css("--muted") } },
-        y: { grid: { color: css("--line") }, ticks: { color: css("--muted") } }
+        y: {
+          position: "left",
+          title: { display: true, text: "thousand EUR", color: css("--muted") },
+          grid: { color: css("--line") }, ticks: { color: css("--muted") }
+        },
+        y1: {
+          position: "right",
+          title: { display: true, text: "million SEK", color: css("--muted") },
+          grid: { drawOnChartArea: false },
+          ticks: { color: css("--muted"), callback: v => (+v).toFixed(2) },
+          // line the right-hand ticks up with the left-hand ones
+          afterBuildTicks: scale => {
+            const left = scale.chart.scales.y;
+            if (left && left.ticks && left.ticks.length) {
+              scale.ticks = left.ticks.map(t => ({ value: t.value * fx.rate / 1000 }));
+            }
+          }
+        }
       }
     }
   });
@@ -241,45 +304,79 @@ function draw() {
   const set = (id, arr) => {
     const c = charts[id];
     c.data.labels = labels;
-    c.data.datasets[0].data = arr.slice(from).map(v => v / 1e3);
+    const data = arr.slice(from).map(v => v / 1e3);
+    c.data.datasets[0].data = data;
+    const [lo, hi] = niceBounds(Math.min(...data), Math.max(...data));
+    c.options.scales.y.min = lo;  c.options.scales.y.max = hi;
+    c.options.scales.y1.min = lo * fx.rate / 1000;  c.options.scales.y1.max = hi * fx.rate / 1000;
     c.update();
   };
   set("c1", r.leidenValue); set("c2", r.cashAfterSell);
-  set("c3", r.sverigeValue); set("c4", r.sverigeMortgage);
-  const last = r.sverigeMortgage[r.sverigeMortgage.length - 1] / 1e3;
+  set("c3", r.swedenValue); set("c4", r.swedenMortgage);
+  const last = r.swedenMortgage[r.swedenMortgage.length - 1] / 1e3;
   document.getElementById("finalMortgage").textContent = last.toLocaleString("en-US", { maximumFractionDigits: 1 }) + " k";
+  document.getElementById("finalMortgageSek").textContent = "\u2248 " + (last * fx.rate / 1000).toFixed(2) + " million SEK";
 }
 
 /* ---------- Parameter inputs ---------- */
+function wireInput(key, inp) {
+  inp.addEventListener("input", () => {
+    const v = parseFloat(inp.value);
+    if (isFinite(v) && (key !== "eurSek" || v > 0)) { P[key] = v; saveParams(); draw(); }
+  });
+}
 function buildParams() {
-  const box = document.getElementById("params");
-  for (const key of Object.keys(P)) {
-    const l = document.createElement("label");
-    l.textContent = PARAM_LABELS[key];
-    const inp = document.createElement("input");
-    inp.type = "number"; inp.step = "any"; inp.id = "p_" + key; inp.value = +P[key].toFixed(6);
-    inp.addEventListener("input", () => {
-      const v = parseFloat(inp.value);
-      if (isFinite(v)) { P[key] = v; saveParams(); draw(); }
-    });
-    l.appendChild(inp); box.appendChild(l);
+  for (const [boxId, keys] of Object.entries(PARAM_GROUPS)) {
+    const box = document.getElementById(boxId);
+    for (const key of keys) {
+      const l = document.createElement("label");
+      l.textContent = PARAM_LABELS[key];
+      const inp = document.createElement("input");
+      inp.type = "number"; inp.step = "any"; inp.id = "p_" + key; inp.value = +P[key].toFixed(6);
+      wireInput(key, inp);
+      l.appendChild(inp); box.appendChild(l);
+    }
   }
+  const rate = document.getElementById("p_eurSek");
+  rate.value = P.eurSek;
+  wireInput("eurSek", rate);
 }
 
 /* ---------- Background refresh ---------- */
 async function refresh() {
   const status = document.getElementById("sheetStatus");
+  const fmt = v => Math.round(v).toLocaleString("en-US");
+  const setMortgage = v => {
+    P.leidenMortgageNow = v;
+    document.getElementById("p_leidenMortgageNow").value = +v.toFixed(2);
+  };
+  const msgs = []; let bad = false;
   try {
-    const v = await fetchSheetValue();
-    P.startSavings = v;
-    saveParams();
-    document.getElementById("p_startSavings").value = +v.toFixed(2);
-    status.className = "";
-    status.textContent = "Sheet: available downpayment = " + Math.round(v).toLocaleString("en-US");
+    const s = await fetchSheetValues();
+    if (isFinite(s.downpayment)) {
+      P.startSavings = s.downpayment;
+      saveParams();
+      document.getElementById("p_startSavings").value = +s.downpayment.toFixed(2);
+      msgs.push("available downpayment = " + fmt(s.downpayment));
+    } else {
+      bad = true;
+      msgs.push("cell H2 is empty, keeping starting savings " + fmt(P.startSavings));
+    }
+    if (isFinite(s.mortgage)) {
+      setMortgage(s.mortgage);
+      msgs.push("mortgage Leiden = " + fmt(s.mortgage));
+    } else {
+      bad = true;
+      setMortgage(MORTGAGE_FALLBACK);
+      msgs.push("no number found in column K, using mortgage " + fmt(MORTGAGE_FALLBACK));
+    }
   } catch (e) {
-    status.className = "err";
-    status.textContent = "Could not read the sheet (" + e.message + "). Using the last known value " + Math.round(P.startSavings).toLocaleString("en-US") + ". Check that sharing is set to \u201CAnyone with the link can view\u201D.";
+    bad = true;
+    setMortgage(MORTGAGE_FALLBACK);
+    msgs.push("could not read the sheet (" + e.message + "); using starting savings " + fmt(P.startSavings) + " and mortgage " + fmt(MORTGAGE_FALLBACK) + ". Check that sharing is set to \u201CAnyone with the link can view\u201D");
   }
+  status.className = bad ? "err" : "";
+  status.textContent = "Sheet: " + msgs.join("; ");
   draw();
   document.getElementById("updated").textContent = "Updated " + new Date().toLocaleTimeString();
 }
