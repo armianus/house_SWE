@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sweden project: mortgage forecast</title>
+<style>
+  :root {
+    --bg: #f3f5f4; --surface: #ffffff; --ink: #14201c; --muted: #5d6b66;
+    --line: #d9dfdc; --accent: #0b5d4b; --accent2: #b5471f; --warn: #a03a1a;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1613; --surface: #17211d; --ink: #e8efec; --muted: #94a39d;
+      --line: #2a3832; --accent: #5fd0b0; --accent2: #f0916a; --warn: #f0916a;
+      color-scheme: dark;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font-family: "Segoe UI", system-ui, -apple-system, Helvetica, Arial, sans-serif;
+    line-height: 1.45;
+  }
+  main { max-width: 1100px; margin: 0 auto; padding: 28px 20px 48px; }
+  header { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-end; justify-content: space-between; margin-bottom: 24px; }
+  h1 { font-family: Georgia, "Times New Roman", serif; font-weight: 600; font-size: 1.7rem; margin: 0 0 4px; letter-spacing: -0.01em; }
+  .sub { color: var(--muted); font-size: 0.9rem; margin: 0; }
+  .headline { text-align: right; }
+  .headline .num { font-family: Georgia, serif; font-size: 2.8rem; font-weight: 600; color: var(--accent); line-height: 1; }
+  .headline .lbl { color: var(--muted); font-size: 0.85rem; }
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } .headline { text-align: left; } }
+  .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 14px 16px 10px; }
+  .panel h2 { font-size: 0.95rem; font-weight: 600; margin: 0 0 8px; }
+  .chart { position: relative; height: 250px; }
+  .status { margin-top: 20px; font-size: 0.85rem; color: var(--muted); display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; }
+  .status .err { color: var(--warn); }
+  button { font: inherit; font-size: 0.85rem; padding: 5px 12px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); border-radius: 4px; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  details { margin-top: 20px; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 10px 16px; }
+  summary { cursor: pointer; font-weight: 600; font-size: 0.95rem; }
+  .params { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px 16px; margin-top: 12px; }
+  label { display: flex; flex-direction: column; font-size: 0.8rem; color: var(--muted); gap: 3px; }
+  input { font: inherit; font-size: 0.95rem; padding: 5px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); color: var(--ink); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>Sweden project: mortgage forecast</h1>
+      <p class="sub">Starting savings come live from the Google Sheet; everything else is the model's assumptions.</p>
+    </div>
+    <div class="headline">
+      <div class="num" id="finalMortgage">…</div>
+      <div class="lbl">Mortgage in Sweden in 2031 (thousand)</div>
+    </div>
+  </header>
+
+  <section class="grid">
+    <div class="panel"><h2>Value Leiden (thousand)</h2><div class="chart"><canvas id="c1"></canvas></div></div>
+    <div class="panel"><h2>Cash after sell (thousand)</h2><div class="chart"><canvas id="c2"></canvas></div></div>
+    <div class="panel"><h2>Price Sverige (thousand)</h2><div class="chart"><canvas id="c3"></canvas></div></div>
+    <div class="panel"><h2>Mortgage Sverige (thousand)</h2><div class="chart"><canvas id="c4"></canvas></div></div>
+  </section>
+
+  <div class="status">
+    <span id="sheetStatus">Loading sheet…</span>
+    <span id="updated"></span>
+    <button id="refreshBtn" type="button">Refresh now</button>
+  </div>
+
+  <details>
+    <summary>Model parameters</summary>
+    <div class="params" id="params"></div>
+    <p class="sub" style="margin-top:12px">Changes are saved automatically in this browser.
+      <button id="resetBtn" type="button">Reset to defaults</button></p>
+  </details>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script>
+/* ---------- Configuration ---------- */
+const SHEET_ID = "1ZzZxQ0hgcunto7W08HD2NeQx3VMasNvUhrV3mFbpu90";
+const GID = "995242285";
+const REFRESH_MS = 60 * 1000;          // how often the sheet is re-read
+const SHEET_CELL = { row: 1, col: 7 };  // H2 = "Available downpayment" (0-based row/col)
+
+/* Parameters from the MATLAB script (editable on the page) */
+const P = {
+  startSavings: 50000,          // overwritten by the sheet value when available
+  monthlySavings: 4200,
+  savingsInterest: 1.02,
+  leidenValue: 800000,
+  leidenMortgage: 667000,
+  leidenMortgageNow: 645269,
+  leidenPaybackDivisor: 1.652,
+  leidenSellFirm: 700 + 350 + 325 + 900,
+  leidenSellPct: 0.02,
+  leidenGrowthPct: [6.5, 8.5, 10.0, 7.5, 8.5, 15.0, 8.0, -4.0, 11.6, 8.0, 1.0].reduce((a, b) => a + b) / 11,
+  leidenGrowthDivisor: 5,
+  sverigeValue: 900000,
+  sverigeGrowthPct: 4
+};
+const PARAM_LABELS = {
+  startSavings: "Starting savings (from sheet)",
+  monthlySavings: "Monthly savings",
+  savingsInterest: "Savings interest factor",
+  leidenValue: "Leiden value 2024",
+  leidenMortgage: "Leiden mortgage 2024",
+  leidenMortgageNow: "Leiden mortgage (current)",
+  leidenPaybackDivisor: "Payback divisor",
+  leidenSellFirm: "Fixed selling costs",
+  leidenSellPct: "Selling cost fraction",
+  leidenGrowthPct: "Leiden avg growth (%)",
+  leidenGrowthDivisor: "Leiden growth divisor",
+  sverigeValue: "Sverige price 2024",
+  sverigeGrowthPct: "Sverige growth (%/yr)"
+};
+
+/* ---------- Automatic saving of parameters ---------- */
+const STORAGE_KEY = "sweden-dashboard-params-v1";
+const DEFAULTS = { ...P };
+function saveParams() {
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(P)); } catch (e) { /* storage unavailable */ }
+}
+function loadParams() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
+    if (saved && typeof saved === "object") {
+      for (const k of Object.keys(DEFAULTS)) {
+        if (typeof saved[k] === "number" && isFinite(saved[k])) P[k] = saved[k];
+      }
+    }
+  } catch (e) { /* ignore corrupt or unavailable storage */ }
+}
+loadParams();
+
+/* ---------- Model (port of the MATLAB script) ---------- */
+function runModel(p) {
+  // savings, years 2026..2031
+  const sYears = 6;
+  const sum = [p.startSavings];
+  for (let ii = 1; ii < sYears; ii++) {
+    let m = p.monthlySavings;
+    for (let jj = 1; jj < 12; jj++) {
+      m = m * Math.pow(p.savingsInterest, 1 / 12) + p.monthlySavings;
+    }
+    sum.push(sum[ii - 1] + m);
+  }
+  const savings = [0, 0, ...sum];            // aligned with 2024..2031
+
+  // Leiden, years 2024..2031
+  const years = [2024, 2025, 2026, 2027, 2028, 2029, 2030, 2031];
+  const inc = 1 + (p.leidenGrowthPct / 100) / p.leidenGrowthDivisor;
+  const payback = (p.leidenMortgage - p.leidenMortgageNow) / p.leidenPaybackDivisor;
+  const value = [p.leidenValue];
+  const mortgage = [p.leidenMortgage];
+  const sellCost = [p.leidenSellFirm + p.leidenValue * p.leidenSellPct];
+  for (let ii = 1; ii < years.length; ii++) {
+    value.push(value[ii - 1] * inc);
+    mortgage.push(mortgage[ii - 1] - payback);
+    sellCost.push(p.leidenSellFirm + value[ii] * p.leidenSellPct);
+  }
+  const cashAfterSell = value.map((v, i) => v - mortgage[i] - sellCost[i]);
+
+  // Sverige
+  const sInc = 1 + p.sverigeGrowthPct / 100;
+  const sValue = [p.sverigeValue];
+  for (let ii = 1; ii < years.length; ii++) sValue.push(sValue[ii - 1] * sInc);
+  const sMortgage = sValue.map((v, i) => v - cashAfterSell[i] - savings[i]);
+
+  return { years, leidenValue: value, cashAfterSell, sverigeValue: sValue, sverigeMortgage: sMortgage };
+}
+
+/* ---------- Google Sheet ---------- */
+function parseCSV(text) {
+  const rows = []; let row = [], cell = "", q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) {
+      if (c === '"' && text[i + 1] === '"') { cell += '"'; i++; }
+      else if (c === '"') q = false;
+      else cell += c;
+    } else if (c === '"') q = true;
+    else if (c === ",") { row.push(cell); cell = ""; }
+    else if (c === "\n") { row.push(cell); rows.push(row); row = []; cell = ""; }
+    else if (c !== "\r") cell += c;
+  }
+  row.push(cell); rows.push(row);
+  return rows;
+}
+function toNumber(s) {
+  if (s == null) return NaN;
+  const cleaned = String(s).replace(/[^\d.,\-]/g, "").replace(/,(?=\d{3}(\D|$))/g, "");
+  return parseFloat(cleaned.replace(",", "."));
+}
+async function fetchSheetValue() {
+  const urls = [
+    `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&gid=${GID}`,
+    `https://docs.google.com/spreadsheets/d/${SHEET_ID}/export?format=csv&gid=${GID}`
+  ];
+  let lastErr;
+  for (const url of urls) {
+    try {
+      const res = await fetch(url, { cache: "no-store" });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const rows = parseCSV(await res.text());
+      const v = toNumber((rows[SHEET_CELL.row] || [])[SHEET_CELL.col]);
+      if (!isFinite(v)) throw new Error("Cell H2 is empty or not a number");
+      return v;
+    } catch (e) { lastErr = e; }
+  }
+  throw lastErr;
+}
+
+/* ---------- Charts ---------- */
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const charts = {};
+function makeChart(id, color) {
+  charts[id] = new Chart(document.getElementById(id), {
+    type: "line",
+    data: { labels: [], datasets: [{ data: [], borderColor: color, backgroundColor: color, pointRadius: 4, tension: 0 }] },
+    options: {
+      responsive: true, maintainAspectRatio: false, animation: false,
+      plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => Math.round(c.parsed.y).toLocaleString("en-US") + " k" } } },
+      scales: {
+        x: { grid: { color: css("--line") }, ticks: { color: css("--muted") } },
+        y: { grid: { color: css("--line") }, ticks: { color: css("--muted") } }
+      }
+    }
+  });
+}
+function draw() {
+  const r = runModel(P);
+  const from = 2;                              // plot 2026..2031 like the MATLAB xlim
+  const labels = r.years.slice(from);
+  const set = (id, arr) => {
+    const c = charts[id];
+    c.data.labels = labels;
+    c.data.datasets[0].data = arr.slice(from).map(v => v / 1e3);
+    c.update();
+  };
+  set("c1", r.leidenValue); set("c2", r.cashAfterSell);
+  set("c3", r.sverigeValue); set("c4", r.sverigeMortgage);
+  const last = r.sverigeMortgage[r.sverigeMortgage.length - 1] / 1e3;
+  document.getElementById("finalMortgage").textContent = last.toLocaleString("en-US", { maximumFractionDigits: 1 }) + " k";
+}
+
+/* ---------- Parameter inputs ---------- */
+function buildParams() {
+  const box = document.getElementById("params");
+  for (const key of Object.keys(P)) {
+    const l = document.createElement("label");
+    l.textContent = PARAM_LABELS[key];
+    const inp = document.createElement("input");
+    inp.type = "number"; inp.step = "any"; inp.id = "p_" + key; inp.value = +P[key].toFixed(6);
+    inp.addEventListener("input", () => {
+      const v = parseFloat(inp.value);
+      if (isFinite(v)) { P[key] = v; saveParams(); draw(); }
+    });
+    l.appendChild(inp); box.appendChild(l);
+  }
+}
+
+/* ---------- Background refresh ---------- */
+async function refresh() {
+  const status = document.getElementById("sheetStatus");
+  try {
+    const v = await fetchSheetValue();
+    P.startSavings = v;
+    saveParams();
+    document.getElementById("p_startSavings").value = +v.toFixed(2);
+    status.className = "";
+    status.textContent = "Sheet: available downpayment = " + Math.round(v).toLocaleString("en-US");
+  } catch (e) {
+    status.className = "err";
+    status.textContent = "Could not read the sheet (" + e.message + "). Using the last known value " + Math.round(P.startSavings).toLocaleString("en-US") + ". Check that sharing is set to \u201CAnyone with the link can view\u201D.";
+  }
+  draw();
+  document.getElementById("updated").textContent = "Updated " + new Date().toLocaleTimeString();
+}
+
+makeChart("c1", css("--accent")); makeChart("c2", css("--accent")); makeChart("c3", css("--accent2")); makeChart("c4", css("--accent2"));
+buildParams();
+draw();
+refresh();
+setInterval(refresh, REFRESH_MS);
+document.getElementById("refreshBtn").addEventListener("click", refresh);
+document.getElementById("resetBtn").addEventListener("click", () => {
+  Object.assign(P, DEFAULTS);
+  for (const key of Object.keys(P)) document.getElementById("p_" + key).value = +P[key].toFixed(6);
+  saveParams();
+  refresh();   // re-reads the sheet value for starting savings
+});
+</script>
+</body>
+</html>
